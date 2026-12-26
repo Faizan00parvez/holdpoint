@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Vet
+        run: |
+          go vet ./...
+          go vet -tags=conformance ./conformance/...
+
+      - name: Test
+        run: go test -v -count=1 ./...
+
+      - name: Verify conformance compilation
+        run: |
+          go test -tags=conformance -c -o /tmp/conformance.test ./conformance
+          rm -f /tmp/conformance.test
+          go build -o /tmp/fixture-server ./conformance/fixture-server
+          rm -f /tmp/fixture-server
+
+      - name: Build CLI and run examples
+        run: |
+          go build -o /tmp/holdpoint ./cmd/holdpoint
+          /tmp/holdpoint version
+          /tmp/holdpoint test examples/*.test.yaml
+          rm -f /tmp/holdpoint

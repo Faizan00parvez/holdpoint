@@ -1,0 +1,58 @@
+template: ./consecutive-recovery.yaml
+tests:
+  - name: streak broken before count exhaustion returns inconclusive
+    args:
+      service: billing
+    metrics:
+      recovery:
+        query: 'rate(requests_ok_total{service="billing"}[5m])'
+        responses:
+          - vector: [0.995]
+          - vector: [0.92]
+          - vector: [0.995]
+    expect:
+      phase: Inconclusive
+      metrics:
+        recovery:
+          phase: Inconclusive
+          count: 3
+          successful: 2
+          failed: 1
+          inconclusive: 0
+          measurements: [Successful, Failed, Successful]
+
+  - name: gray zone measurement triggers inconclusive immediately
+    args:
+      service: billing
+    metrics:
+      recovery:
+        responses:
+          - vector: [0.97]
+    expect:
+      phase: Inconclusive
+      metrics:
+        recovery:
+          phase: Inconclusive
+          count: 1
+          successful: 0
+          failed: 0
+          inconclusive: 1
+          measurements: [Inconclusive]
+
+  - name: two straight passes complete early
+    args:
+      service: billing
+    metrics:
+      recovery:
+        responses:
+          - vector: [0.992]
+          - vector: [0.996]
+    expect:
+      phase: Successful
+      metrics:
+        recovery:
+          phase: Successful
+          count: 2
+          successful: 2
+          failed: 0
+          measurements: [Successful, Successful]

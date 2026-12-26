@@ -1,0 +1,119 @@
+name: conformance
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "internal/**"
+      - "conformance/**"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/conformance.yml"
+  pull_request:
+    paths:
+      - "internal/**"
+      - "conformance/**"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/conformance.yml"
+
+env:
+  KIND_VERSION: v0.27.0
+  ARGO_ROLLOUTS_VERSION: v1.11.0
+  CLUSTER_NAME: holdpoint-conformance
+  CONFORMANCE_NAMESPACE: holdpoint-conformance
+  FIXTURE_IMAGE: holdpoint-fixture:local
+
+jobs:
+  kind-parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install kind
+        run: |
+          curl -fsSL -o /usr/local/bin/kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
+          chmod +x /usr/local/bin/kind
+
+      - name: Create kind cluster
+        run: kind create cluster --name "${CLUSTER_NAME}" --wait 120s
+
+      - name: Install Argo Rollouts v1.11.0
+        run: |
+          kubectl create namespace argo-rollouts
+          kubectl apply -n argo-rollouts -f "https://github.com/argoproj/argo-rollouts/releases/download/${ARGO_ROLLOUTS_VERSION}/install.yaml"
+          kubectl rollout status deployment/argo-rollouts -n argo-rollouts --timeout=180s
+
+      - name: Build and load fixture server
+        run: |
+          docker build -f conformance/fixture-server/Dockerfile -t "${FIXTURE_IMAGE}" .
+          kind load docker-image "${FIXTURE_IMAGE}" --name "${CLUSTER_NAME}"
+
+      - name: Deploy fixture server
+        run: |
+          kubectl create namespace "${CONFORMANCE_NAMESPACE}"
+          cat <<'EOF' | kubectl apply -n "${CONFORMANCE_NAMESPACE}" -f -
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: holdpoint-fixture
+          spec:
+            replicas: 1
+            selector:
+              matchLabels:
+                app: holdpoint-fixture
+            template:
+              metadata:
+                labels:
+                  app: holdpoint-fixture
+              spec:
+                containers:
+                  - name: fixture
+                    image: holdpoint-fixture:local
+                    imagePullPolicy: Never
+                    ports:
+                      - containerPort: 8080
+                    readinessProbe:
+                      httpGet:
+                        path: /healthz
+                        port: 8080
+                      initialDelaySeconds: 1
+                      periodSeconds: 2
+          ---
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: holdpoint-fixture
+          spec:
+            selector:
+              app: holdpoint-fixture
+            ports:
+              - port: 8080
+                targetPort: 8080
+          EOF
+          kubectl rollout status deployment/holdpoint-fixture -n "${CONFORMANCE_NAMESPACE}" --timeout=120s
+
+      - name: Run conformance suite
+        env:
+          FIXTURE_ADMIN_URL: http://127.0.0.1:18080
+          FIXTURE_CLUSTER_URL: http://holdpoint-fixture.holdpoint-conformance.svc.cluster.local:8080
+        run: |
+          kubectl port-forward -n "${CONFORMANCE_NAMESPACE}" svc/holdpoint-fixture 18080:8080 >/tmp/pf.log 2>&1 &
+          pf_pid=$!
+          trap "kill ${pf_pid} 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS "${FIXTURE_ADMIN_URL}/healthz" >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          go test -v -tags=conformance -count=1 -timeout 15m ./conformance/...
+
+      - name: Delete kind cluster
+        if: always()
+        run: kind delete cluster --name "${CLUSTER_NAME}" || true

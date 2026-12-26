@@ -1,0 +1,21 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: empty-vector-comparison
+spec:
+  args:
+    - name: service
+  metrics:
+    - name: unguarded-rate
+      consecutiveErrorLimit: 0
+      successCondition: result[0] >= 0.95
+      provider:
+        prometheus:
+          address: http://prometheus.monitoring.svc.cluster.local:9090
+          query: 'success_ratio{service="{{args.service}}"}'
+    - name: guarded-rate
+      successCondition: len(result) > 0 && result[0] >= 0.95
+      provider:
+        prometheus:
+          address: http://prometheus.monitoring.svc.cluster.local:9090
+          query: 'success_ratio{service="{{args.service}}"}'

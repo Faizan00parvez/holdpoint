@@ -1,0 +1,62 @@
+template: ./success-rate.yaml
+tests:
+  - name: tolerates one bad window
+    args:
+      service: checkout
+    metrics:
+      success-rate:
+        responses:
+          - vector: [0.91]
+          - vector: [0.98]
+          - vector: [0.99]
+    expect:
+      phase: Successful
+      metrics:
+        success-rate:
+          phase: Successful
+          count: 3
+          successful: 2
+          failed: 1
+          error: 0
+          consecutiveError: 0
+          measurements: [Failed, Successful, Successful]
+
+  - name: aborts on second bad window
+    args:
+      service: checkout
+    metrics:
+      success-rate:
+        responses:
+          - vector: [0.91]
+          - vector: [0.89]
+    expect:
+      phase: Failed
+      metrics:
+        success-rate:
+          phase: Failed
+          count: 2
+          successful: 0
+          failed: 2
+          measurements: [Failed, Failed]
+
+  - name: prometheus 500 does not consume count
+    args:
+      service: checkout
+    metrics:
+      success-rate:
+        responses:
+          - error: "500 internal error"
+          - vector: [0.99]
+          - vector: [0.98]
+          - vector: [0.97]
+    expect:
+      phase: Successful
+      metrics:
+        success-rate:
+          phase: Successful
+          count: 3
+          successful: 3
+          failed: 0
+          error: 1
+          consecutiveError: 0
+          measurements: [Error, Successful, Successful, Successful]

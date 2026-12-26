@@ -1,0 +1,19 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: consecutive-recovery-gate
+spec:
+  args:
+    - name: service
+  metrics:
+    - name: recovery
+      interval: 15s
+      count: 3
+      failureLimit: 1
+      consecutiveSuccessLimit: 2
+      successCondition: len(result) > 0 && result[0] >= 0.99
+      failureCondition: len(result) > 0 && result[0] < 0.95
+      provider:
+        prometheus:
+          address: http://prometheus.monitoring.svc.cluster.local:9090
+          query: 'rate(requests_ok_total{service="{{args.service}}"}[5m])'

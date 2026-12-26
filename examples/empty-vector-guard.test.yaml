@@ -1,0 +1,29 @@
+template: ./empty-vector-guard.yaml
+tests:
+  - name: unguarded index errors on empty vector while guarded fails
+    args:
+      service: orders
+    metrics:
+      unguarded-rate:
+        query: 'success_ratio{service="orders"}'
+        responses:
+          - vector: []
+      guarded-rate:
+        query: 'success_ratio{service="orders"}'
+        responses:
+          - vector: []
+    expect:
+      phase: Failed
+      metrics:
+        unguarded-rate:
+          phase: Error
+          count: 0
+          error: 1
+          consecutiveError: 1
+          measurements: [Error]
+        guarded-rate:
+          phase: Failed
+          count: 1
+          failed: 1
+          error: 0
+          measurements: [Failed]
