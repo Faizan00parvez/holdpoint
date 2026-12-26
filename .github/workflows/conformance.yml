@@ -37,8 +37,9 @@ jobs:
 
       - name: Install kind
         run: |
-          curl -fsSL -o /usr/local/bin/kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
-          chmod +x /usr/local/bin/kind
+          curl -fsSL -o /tmp/kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
+          chmod +x /tmp/kind
+          sudo mv /tmp/kind /usr/local/bin/kind
 
       - name: Create kind cluster
         run: kind create cluster --name "${CLUSTER_NAME}" --wait 120s
