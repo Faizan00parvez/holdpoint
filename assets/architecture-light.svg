@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 360" width="900" height="360" role="img" aria-labelledby="t d">
+  <title id="t">Where Holdpoint runs and how its port of Argo Rollouts is checked</title>
+  <desc id="d">Your existing pipeline goes from pull request to Holdpoint in GitHub Actions, merge, Argo CD, then Argo Rollouts. Separately, 13 scenarios made of a template and fixture responses run through offline Holdpoint and through a live Argo Rollouts v1.11.0 controller in kind. The two results are compared on phases, counters, measurements and HTTP calls.</desc>
+  <style>
+    .s { font-family: -apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif; }
+  </style>
+  <defs>
+    <pattern id="g" x="0" y="120" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M28 0H0V28" fill="none" stroke="#d0d7de" stroke-width="1" stroke-opacity="0.5"/>
+    </pattern>
+  </defs>
+  <rect x="0.5" y="0.5" width="899" height="359" rx="10" fill="#ffffff"/>
+  <path d="M0.5 120H899.5V349.5A10 10 0 0 1 889.5 359.5H10.5A10 10 0 0 1 0.5 349.5Z" fill="#f6f8fa"/>
+  <path d="M0.5 120H899.5V349.5A10 10 0 0 1 889.5 359.5H10.5A10 10 0 0 1 0.5 349.5Z" fill="url(#g)"/>
+  <path d="M0.5 120.5H899.5" stroke="#d0d7de"/>
+  <rect x="0.5" y="0.5" width="899" height="359" rx="10" fill="none" stroke="#d0d7de"/>
+  <g class="s" font-size="13" font-weight="600" fill="#59636e">
+    <text x="34" y="32">Your existing pipeline</text>
+    <text x="34" y="150">How the port is checked</text>
+  </g>
+  <rect x="34" y="50" width="118" height="40" rx="6" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+  <text class="s" x="93" y="75" font-size="13.5" font-weight="400" text-anchor="middle" fill="#1f2328">Pull request</text>
+  <path d="M158 70H194M189 65L195 70L189 75" fill="none" stroke="#59636e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="201" y="50" width="224" height="40" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.5"/>
+  <rect x="201" y="50" width="224" height="40" rx="6" fill="#0f766e" fill-opacity="0.1"/>
+  <text class="s" x="313" y="75" font-size="13.5" font-weight="600" text-anchor="middle" fill="#0f766e">Holdpoint in GitHub Actions</text>
+  <path d="M431 70H467M462 65L468 70L462 75" fill="none" stroke="#59636e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="474" y="50" width="78" height="40" rx="6" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+  <text class="s" x="513" y="75" font-size="13.5" font-weight="400" text-anchor="middle" fill="#1f2328">Merge</text>
+  <path d="M558 70H594M589 65L595 70L589 75" fill="none" stroke="#59636e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="601" y="50" width="92" height="40" rx="6" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+  <text class="s" x="647" y="75" font-size="13.5" font-weight="400" text-anchor="middle" fill="#1f2328">Argo CD</text>
+  <path d="M699 70H735M730 65L736 70L730 75" fill="none" stroke="#59636e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="742" y="50" width="124" height="40" rx="6" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+  <text class="s" x="804" y="75" font-size="13.5" font-weight="400" text-anchor="middle" fill="#1f2328">Argo Rollouts</text>
+  <path d="M280 248C298 248 292 204 312 204H329M324 199L330 204L324 209" fill="none" stroke="#0f766e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M280 248C298 248 292 292 312 292H329M324 287L330 292L324 297" fill="none" stroke="#0969da" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M604 204H620C640 204 634 248 652 248" fill="none" stroke="#0f766e" stroke-width="1.5"/>
+  <path d="M604 292H620C640 292 634 248 652 248" fill="none" stroke="#0969da" stroke-width="1.5"/>
+  <path d="M652 248H669M664 243L670 248L664 253" fill="none" stroke="#59636e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M236 248H272" stroke="#59636e" stroke-width="1.5"/>
+  <rect x="272" y="240" width="16" height="16" rx="3" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.5"/>
+  <circle cx="280" cy="248" r="2.5" fill="#1f2328"/>
+  <rect x="34" y="214" width="202" height="68" rx="6" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+  <rect x="336" y="172" width="268" height="64" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.5"/>
+  <rect x="336" y="172" width="268" height="64" rx="6" fill="#0f766e" fill-opacity="0.1"/>
+  <rect x="336" y="260" width="268" height="64" rx="6" fill="#ffffff" stroke="#0969da" stroke-width="1.5"/>
+  <rect x="336" y="260" width="268" height="64" rx="6" fill="#0969da" fill-opacity="0.1"/>
+  <rect x="676" y="206" width="190" height="84" rx="6" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+  <g class="s" font-size="15" font-weight="600" fill="#1f2328">
+    <text x="50" y="243">13 scenarios</text>
+    <text x="352" y="200" fill="#0f766e">Holdpoint, offline</text>
+    <text x="352" y="288" fill="#0969da">Argo Rollouts v1.11.0</text>
+    <text x="692" y="233">Compare</text>
+  </g>
+  <g class="s" font-size="12.5" fill="#59636e">
+    <text x="50" y="264">template + fixture responses</text>
+    <text x="352" y="221">Argo v1.11.0 packages + assess.go</text>
+    <text x="352" y="309">live controller in kind</text>
+    <text x="692" y="254">phases · counters</text>
+    <text x="692" y="273">measurements · HTTP calls</text>
+  </g>
+</svg>

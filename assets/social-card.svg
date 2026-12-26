@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-labelledby="t d">
+  <title id="t">Holdpoint, offline AnalysisTemplate tests for Argo Rollouts</title>
+  <desc id="d">Your canary query returned no data. Fail, retry, or error? result[0] gives Error. A len(result) &gt; 0 guard gives Failed.</desc>
+  <style>
+    .m { font-family: 'SF Mono','JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+    .s { font-family: -apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif; }
+  </style>
+  <defs>
+    <pattern id="g" x="0" y="340" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#30363d" stroke-width="1" stroke-opacity="0.38"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="640" fill="#0d1117"/>
+  <rect y="340" width="1280" height="172" fill="#161b22"/>
+  <rect y="340" width="1280" height="172" fill="url(#g)"/>
+  <path d="M0 340.5H1280M0 512.5H1280" stroke="#30363d"/>
+
+  <rect x="83" y="83" width="58" height="58" rx="11" fill="#161b22" stroke="#f0f6fc" stroke-width="6"/>
+  <circle cx="112" cy="112" r="9.5" fill="#f0f6fc"/>
+  <text class="s" x="168" y="144" font-size="88" font-weight="700" letter-spacing="-2.6" fill="#f0f6fc">Holdpoint</text>
+  <g class="s" font-size="44" font-weight="600" letter-spacing="-0.6" fill="#f0f6fc">
+    <text x="80" y="230">Your canary query returned no data.</text>
+    <text x="80" y="286">Fail, retry, or error?</text>
+  </g>
+
+  <g fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M98 426C134 426 122 390 160 390H176" stroke="#d29922"/>
+    <path d="M98 426C134 426 122 462 160 462H176" stroke="#f85149"/>
+    <path d="M400 390H1040M1030 381L1041 390L1030 399" stroke="#d29922"/>
+    <path d="M652 462H1040M1030 453L1041 462L1030 471" stroke="#f85149"/>
+  </g>
+  <rect x="82" y="410" width="32" height="32" rx="6" fill="#161b22" stroke="#f0f6fc" stroke-width="3"/>
+  <circle cx="98" cy="426" r="5" fill="#f0f6fc"/>
+  <g class="m" font-size="32" fill="#f0f6fc">
+    <text x="196" y="401">result[0]</text>
+    <text x="196" y="473">len(result) &gt; 0 &amp;&amp; ...</text>
+    <text x="1068" y="401" font-weight="700" fill="#d29922">Error</text>
+    <text x="1068" y="473" font-weight="700" fill="#f85149">Failed</text>
+  </g>
+  <text class="s" x="80" y="566" font-size="24" fill="#9198a1">Offline AnalysisTemplate tests for Argo Rollouts</text>
+</svg>

@@ -1,0 +1,81 @@
+name: Policy edge case
+description: Share a real Argo Rollouts AnalysisTemplate case where offline behavior needs verification or differs from a cluster
+labels:
+  - edge-case
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share a minimal, sanitized AnalysisTemplate case so we can reproduce it offline and add a conformance test against Argo Rollouts.
+        Do not paste secrets, tokens, kubeconfigs, real metrics data, or internal hostnames. Replace addresses and service names with placeholders.
+
+  - type: input
+    id: holdpoint_version
+    attributes:
+      label: Holdpoint version
+      description: Output of `holdpoint --version`
+      placeholder: holdpoint v0.1.0 (argo-rollouts v1.11.0)
+    validations:
+      required: true
+
+  - type: input
+    id: argo_version
+    attributes:
+      label: Argo Rollouts version
+      description: Version running in your cluster, if you compared against live behavior
+      placeholder: v1.11.0
+    validations:
+      required: true
+
+  - type: textarea
+    id: template_yaml
+    attributes:
+      label: Sanitized AnalysisTemplate YAML
+      description: Strip any internal hosts, auth config, or unrelated metrics.
+      render: yaml
+    validations:
+      required: true
+
+  - type: textarea
+    id: prometheus_fixture
+    attributes:
+      label: Minimal Prometheus response fixture
+      description: Ordered responses (vector, scalar, error, or raw `/api/v1/query` JSON) that trigger the case.
+      render: yaml
+    validations:
+      required: true
+
+  - type: input
+    id: expected_phase
+    attributes:
+      label: Expected phase
+      description: Phase you expect (or observed on a live Argo Rollouts controller)
+      placeholder: Successful, Failed, Error, or Inconclusive
+    validations:
+      required: true
+
+  - type: input
+    id: actual_phase
+    attributes:
+      label: Actual phase
+      description: Phase Holdpoint reported
+      placeholder: Successful, Failed, Error, Inconclusive, or rejected
+    validations:
+      required: true
+
+  - type: input
+    id: exit_code
+    attributes:
+      label: Exit code
+      placeholder: 0, 1, or 2
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional context
+      description: Output from `holdpoint test --format json` or notes about live controller behavior.
+      render: text
+    validations:
+      required: false

@@ -1,0 +1,52 @@
+name: Bug report
+description: Report a crash, wrong exit code, or broken CLI behavior
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste secrets, tokens, private URLs, or internal hostnames.
+        If you hit an Argo Rollouts AnalysisTemplate evaluation mismatch, use the policy edge case form instead.
+
+  - type: input
+    id: holdpoint_version
+    attributes:
+      label: Holdpoint version
+      description: Output of `holdpoint --version`
+      placeholder: holdpoint v0.1.0 (argo-rollouts v1.11.0)
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: OS and Go version
+      placeholder: Linux amd64, Go 1.26.10 (or prebuilt release binary)
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Exact command and sanitized YAML files needed to reproduce the issue.
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: output
+    attributes:
+      label: Command output and exit code
+      render: text
+    validations:
+      required: false

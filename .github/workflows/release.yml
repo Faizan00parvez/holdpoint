@@ -1,0 +1,214 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build, package, and smoke-test archives without publishing a release
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      is_prerelease: ${{ steps.version.outputs.is_prerelease }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+
+      - name: Resolve and validate version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          semver_re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$'
+          if [[ "${REF}" == refs/tags/* ]]; then
+            version="${REF_NAME}"
+            if [[ ! "${version}" =~ ${semver_re} ]]; then
+              echo "Invalid release tag '${version}': expected semver like v0.1.0 or v0.1.0-rc.1" >&2
+              exit 1
+            fi
+          elif [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            version="v0.0.0-dryrun"
+          else
+            echo "Unsupported ref '${REF}' for event '${EVENT_NAME}'" >&2
+            exit 1
+          fi
+
+          is_prerelease="false"
+          if [[ "${version}" == *-* ]]; then
+            is_prerelease="true"
+          fi
+
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "is_prerelease=${is_prerelease}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved release version: ${version} (prerelease: ${is_prerelease})"
+
+      - name: Build and package release archives
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist
+
+          work_dir="$(mktemp -d)"
+          trap 'rm -rf "${work_dir}"' EXIT
+
+          targets=(
+            "linux amd64 tar.gz"
+            "linux arm64 tar.gz"
+            "darwin amd64 tar.gz"
+            "darwin arm64 tar.gz"
+            "windows amd64 zip"
+          )
+
+          for entry in "${targets[@]}"; do
+            read -r goos goarch ext <<< "${entry}"
+            bin="holdpoint"
+            if [[ "${goos}" == "windows" ]]; then
+              bin="holdpoint.exe"
+            fi
+
+            stage_dir="${work_dir}/${goos}_${goarch}"
+            mkdir -p "${stage_dir}"
+
+            echo "Building ${goos}/${goarch} (${VERSION})..."
+            CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" \
+              go build -trimpath \
+              -ldflags "-s -w -X main.version=${VERSION}" \
+              -o "${stage_dir}/${bin}" \
+              ./cmd/holdpoint
+
+            cp LICENSE NOTICE "${stage_dir}/"
+            if [[ "${goos}" != "windows" ]]; then
+              chmod 0755 "${stage_dir}/${bin}"
+            fi
+
+            archive="holdpoint_${VERSION}_${goos}_${goarch}.${ext}"
+            if [[ "${ext}" == "tar.gz" ]]; then
+              tar -C "${stage_dir}" -czf "dist/${archive}" "${bin}" LICENSE NOTICE
+            else
+              (cd "${stage_dir}" && zip -q "${GITHUB_WORKSPACE}/dist/${archive}" "${bin}" LICENSE NOTICE)
+            fi
+          done
+
+          ls -lh dist
+
+      - name: Smoke-test linux/amd64 archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          smoke_dir="$(mktemp -d)"
+          trap 'rm -rf "${smoke_dir}"' EXIT
+
+          archive="dist/holdpoint_${VERSION}_linux_amd64.tar.gz"
+          tar -xzf "${archive}" -C "${smoke_dir}"
+
+          test -x "${smoke_dir}/holdpoint"
+          test -f "${smoke_dir}/LICENSE"
+          test -f "${smoke_dir}/NOTICE"
+
+          argo_version="$(sed -n 's/^[[:space:]]*ArgoRolloutsVersion = "\([^"]*\)"/\1/p' internal/engine/engine.go)"
+          test -n "${argo_version}"
+          expected="holdpoint ${VERSION} (argo-rollouts ${argo_version})"
+          actual="$("${smoke_dir}/holdpoint" --version)"
+          echo "Binary reported: ${actual}"
+          if [[ "${actual}" != "${expected}" ]]; then
+            echo "Version mismatch: expected '${expected}', got '${actual}'" >&2
+            exit 1
+          fi
+
+          "${smoke_dir}/holdpoint" test examples/*.test.yaml
+
+      - name: Generate and verify checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          find . -maxdepth 1 -type f ! -name 'checksums.txt' -printf '%f\n' | LC_ALL=C sort | xargs sha256sum > checksums.txt
+          sha256sum -c checksums.txt
+          line_count="$(wc -l < checksums.txt)"
+          if [[ "${line_count}" -ne 5 ]]; then
+            echo "Expected 5 archive checksums, got ${line_count}" >&2
+            exit 1
+          fi
+          cat checksums.txt
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-dist
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event.deleted != true && startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.dry_run == false)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Verify release artifact checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c checksums.txt
+          file_count="$(find . -maxdepth 1 -type f | wc -l)"
+          if [[ "${file_count}" -ne 6 ]]; then
+            echo "Expected 6 files in dist/ (5 archives + checksums.txt), got ${file_count}" >&2
+            exit 1
+          fi
+
+      - name: Create draft release, upload assets, and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          BUILT_SHA: ${{ github.sha }}
+          IS_PRERELEASE: ${{ needs.build.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          tag_sha="$(gh api "repos/${REPO}/commits/${RELEASE_TAG}" --jq '.sha')"
+          if [[ "${tag_sha}" != "${BUILT_SHA}" ]]; then
+            echo "Tag ${RELEASE_TAG} resolves to ${tag_sha}, expected built commit ${BUILT_SHA}." >&2
+            exit 1
+          fi
+
+          if gh release view "${RELEASE_TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+            echo "Release ${RELEASE_TAG} already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+
+          create_args=(--repo "${REPO}" --verify-tag --draft --title "${RELEASE_TAG}" --generate-notes)
+          if [[ "${IS_PRERELEASE}" == "true" ]]; then
+            create_args+=(--prerelease)
+          fi
+
+          gh release create "${RELEASE_TAG}" "${create_args[@]}"
+          gh release upload "${RELEASE_TAG}" dist/* --repo "${REPO}"
+          gh release edit "${RELEASE_TAG}" --repo "${REPO}" --draft=false
