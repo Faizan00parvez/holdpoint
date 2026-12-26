@@ -1,4 +1,6 @@
 import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { writeFile, mkdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
@@ -67,9 +69,10 @@ assert.equal(evaluate(20,2),'abort');
 assert.equal(evaluate(20,1),'promote');
 const trials = [await trial('faulty',[3,11,17]), await trial('healthy',[])];
 const run = {recorded:new Date().toISOString(), policy, candidateShare:0.2, trials};
-const dir = new URL('./evidence/', import.meta.url);
+const labDir = path.dirname(fileURLToPath(import.meta.url));
+const dir = path.join(labDir, 'evidence');
 await mkdir(dir, {recursive:true});
-await writeFile(new URL('run.json',dir),JSON.stringify(run,null,2)+'\n');
+await writeFile(path.join(dir, 'run.json'), JSON.stringify(run,null,2)+'\n');
 for (const {name,checkpoints} of trials) {
   console.log(name);
   console.table(checkpoints);
