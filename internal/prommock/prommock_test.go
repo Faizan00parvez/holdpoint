@@ -134,3 +134,39 @@ func TestTransportSupportsGETAndDetectsQueryMismatch(t *testing.T) {
 		t.Fatalf("expected ErrQueryMismatch, got err=%v fatal=%v", err, tr.FatalErr())
 	}
 }
+
+func TestTransportTrimsWhitespaceAndRejectsEmptyQuery(t *testing.T) {
+	expected := "  sum(rate(http_requests_total[5m]))\n"
+	tr := NewTransport("req", spec.MetricFixture{
+		Query:     &expected,
+		Responses: []spec.Response{{Scalar: svPtr("1")}, {Scalar: svPtr("1")}},
+	})
+
+	api, err := NewAPI(tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := api.Query(context.Background(), "\tsum(rate(http_requests_total[5m]))  ", time.Unix(DefaultTimestamp, 0)); err != nil {
+		t.Fatalf("expected trimmed POST query match, got %v", err)
+	}
+	if tr.Calls() != 1 || tr.TotalResponses() != 2 {
+		t.Fatalf("unexpected counts: calls=%d total=%d", tr.Calls(), tr.TotalResponses())
+	}
+
+	emptyGET, err := http.NewRequest(http.MethodGet, "http://holdpoint.local/api/v1/query", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ExtractQuery(emptyGET); err == nil || !strings.Contains(err.Error(), "missing or empty query") {
+		t.Fatalf("expected missing query error for GET, got %v", err)
+	}
+
+	emptyPOST, err := http.NewRequest(http.MethodPost, "http://holdpoint.local/api/v1/query", strings.NewReader("query=%20%20"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyPOST.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if _, err := ExtractQuery(emptyPOST); err == nil || !strings.Contains(err.Error(), "missing or empty query") {
+		t.Fatalf("expected empty query error for POST, got %v", err)
+	}
+}

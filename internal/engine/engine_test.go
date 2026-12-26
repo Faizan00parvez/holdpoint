@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -796,6 +797,21 @@ func TestRejectUnsupportedTemplates(t *testing.T) {
 			yaml: "apiVersion: argoproj.io/v1alpha1\nkind: AnalysisTemplate\nmetadata:\n  name: x\nspec:\n  metrics:\n    - name: m\n      provider:\n        prometheus:\n          query: up\n    - name: m\n      provider:\n        prometheus:\n          query: up\n",
 			want: "duplicate metric name",
 		},
+		{
+			name: "multi-document template yaml",
+			yaml: "apiVersion: argoproj.io/v1alpha1\nkind: AnalysisTemplate\nmetadata:\n  name: x\nspec:\n  metrics:\n    - name: m\n      provider:\n        prometheus:\n          query: up\n---\napiVersion: argoproj.io/v1alpha1\nkind: AnalysisTemplate\nmetadata:\n  name: y\nspec:\n  metrics:\n    - name: m\n      provider:\n        prometheus:\n          query: up\n",
+			want: "multiple YAML documents",
+		},
+		{
+			name: "unmatched measurementRetention rule",
+			yaml: "apiVersion: argoproj.io/v1alpha1\nkind: AnalysisTemplate\nmetadata:\n  name: x\nspec:\n  measurementRetention:\n    - metricName: error-rate\n      limit: 5\n  metrics:\n    - name: success-rate\n      provider:\n        prometheus:\n          query: up\n",
+			want: "Rule didn't match any metric name(s)",
+		},
+		{
+			name: "duplicate measurementRetention rule",
+			yaml: "apiVersion: argoproj.io/v1alpha1\nkind: AnalysisTemplate\nmetadata:\n  name: x\nspec:\n  measurementRetention:\n    - metricName: success-rate\n      limit: 5\n    - metricName: success-rate\n      limit: 3\n  metrics:\n    - name: success-rate\n      provider:\n        prometheus:\n          query: up\n",
+			want: "same name 'success-rate'",
+		},
 	}
 
 	for _, tc := range cases {
@@ -810,4 +826,249 @@ func TestRejectUnsupportedTemplates(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestResolvedPrometheusAddressValidation(t *testing.T) {
+	t.Run("templated address resolves before validation", func(t *testing.T) {
+		tmpl := mustParseTemplate(t, `
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: templated-addr
+spec:
+  args:
+    - name: prometheus
+  metrics:
+    - name: m
+      successCondition: len(result) > 0 && result[0] >= 0.95
+      provider:
+        prometheus:
+          address: "{{args.prometheus}}"
+          query: up
+`)
+		run, err := EvaluateTemplate(tmpl, spec.Test{
+			Name: "templated-addr",
+			Args: map[string]string{"prometheus": "http://prom.internal:9090"},
+			Metrics: map[string]spec.MetricFixture{
+				"m": {Responses: []spec.Response{{Vector: vecPtr("0.99")}}},
+			},
+			Expect: spec.Expectation{Phase: strPtr("Successful")},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if run.Status.Phase != "Successful" {
+			t.Fatalf("got phase %s, want Successful", run.Status.Phase)
+		}
+	})
+
+	badCases := []struct {
+		name string
+		addr string
+		want string
+	}{
+		{name: "invalid scheme", addr: "ftp://prom.local:9090", want: "scheme must be http or https"},
+		{name: "missing host", addr: "http://", want: "host is required"},
+		{name: "port only host", addr: "http://:9090", want: "host is required"},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpl := mustParseTemplate(t, fmt.Sprintf(`
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: bad-addr
+spec:
+  metrics:
+    - name: m
+      successCondition: len(result) > 0 && result[0] >= 0.95
+      provider:
+        prometheus:
+          address: %q
+          query: up
+`, tc.addr))
+			_, err := EvaluateTemplate(tmpl, spec.Test{
+				Name: "bad-addr",
+				Metrics: map[string]spec.MetricFixture{
+					"m": {Responses: []spec.Response{{Vector: vecPtr("0.99")}}},
+				},
+				Expect: spec.Expectation{Phase: strPtr("Successful")},
+			})
+			var cfgErr *ConfigError
+			if !errors.As(err, &cfgErr) {
+				t.Fatalf("expected ConfigError, got %T (%v)", err, err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %q does not contain %q", err.Error(), tc.want)
+			}
+		})
+	}
+}
+
+func TestMeasurementRetentionUnknownArgsAndUnusedWarnings(t *testing.T) {
+	t.Run("default_retention_trims_over_10_and_keeps_counters_and_attempts", func(t *testing.T) {
+		tmpl := mustParseTemplate(t, `
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: retention-default
+spec:
+  metrics:
+    - name: m
+      interval: 1s
+      count: 12
+      successCondition: len(result) > 0 && result[0] >= 0.95
+      provider:
+        prometheus:
+          query: up
+`)
+		resps := make([]spec.Response, 12)
+		for i := range resps {
+			resps[i] = spec.Response{Vector: vecPtr("0.99")}
+		}
+		eval, err := EvaluateTemplateWithResult(tmpl, spec.Test{
+			Name:    "default retention 10",
+			Metrics: map[string]spec.MetricFixture{"m": {Responses: resps}},
+			Expect:  spec.Expectation{Phase: strPtr("Successful")},
+		})
+		if err != nil {
+			t.Fatalf("EvaluateTemplateWithResult failed: %v", err)
+		}
+		mr := eval.Run.Status.MetricResults[0]
+		if mr.Count != 12 || mr.Successful != 12 {
+			t.Fatalf("expected cumulative count/successful 12, got count=%d ok=%d", mr.Count, mr.Successful)
+		}
+		if len(mr.Measurements) != DefaultMeasurementHistoryLimit {
+			t.Fatalf("expected %d retained measurements, got %d", DefaultMeasurementHistoryLimit, len(mr.Measurements))
+		}
+		if eval.Attempts["m"] != 12 {
+			t.Fatalf("expected 12 attempts, got %d", eval.Attempts["m"])
+		}
+	})
+
+	t.Run("custom_retention_limit_keeps_latest_entries", func(t *testing.T) {
+		tmpl := mustParseTemplate(t, `
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: retention-custom
+spec:
+  measurementRetention:
+    - metricName: m
+      limit: 3
+  metrics:
+    - name: m
+      interval: 1s
+      count: 6
+      failureLimit: 2
+      successCondition: len(result) > 0 && result[0] >= 0.95
+      provider:
+        prometheus:
+          query: up
+`)
+		resps := []spec.Response{
+			{Vector: vecPtr("0.99")},
+			{Vector: vecPtr("0.90")},
+			{Vector: vecPtr("0.99")},
+			{Vector: vecPtr("0.91")},
+			{Vector: vecPtr("0.99")},
+			{Vector: vecPtr("0.99")},
+		}
+		eval, err := EvaluateTemplateWithResult(tmpl, spec.Test{
+			Name:    "custom retention 3",
+			Metrics: map[string]spec.MetricFixture{"m": {Responses: resps}},
+			Expect:  spec.Expectation{Phase: strPtr("Successful")},
+		})
+		if err != nil {
+			t.Fatalf("EvaluateTemplateWithResult failed: %v", err)
+		}
+		mr := eval.Run.Status.MetricResults[0]
+		if mr.Count != 6 || mr.Successful != 4 || mr.Failed != 2 {
+			t.Fatalf("unexpected counters: count=%d ok=%d fail=%d", mr.Count, mr.Successful, mr.Failed)
+		}
+		if len(mr.Measurements) != 3 {
+			t.Fatalf("expected 3 retained measurements, got %d", len(mr.Measurements))
+		}
+		wantPhases := []v1alpha1.AnalysisPhase{
+			v1alpha1.AnalysisPhaseFailed,
+			v1alpha1.AnalysisPhaseSuccessful,
+			v1alpha1.AnalysisPhaseSuccessful,
+		}
+		for i, want := range wantPhases {
+			if mr.Measurements[i].Phase != want {
+				t.Fatalf("retained measurement[%d] = %s, want %s", i, mr.Measurements[i].Phase, want)
+			}
+		}
+		if eval.Attempts["m"] != 6 {
+			t.Fatalf("expected 6 attempts, got %d", eval.Attempts["m"])
+		}
+	})
+
+	t.Run("unknown_arg_returns_config_error", func(t *testing.T) {
+		tmpl := mustParseTemplate(t, `
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: arg-check
+spec:
+  args:
+    - name: service
+  metrics:
+    - name: m
+      successCondition: len(result) > 0 && result[0] >= 0.95
+      provider:
+        prometheus:
+          query: 'up{service="{{args.service}}"}'
+`)
+		_, err := EvaluateTemplate(tmpl, spec.Test{
+			Name:    "unknown arg",
+			Args:    map[string]string{"service": "checkout", "typo": "1"},
+			Metrics: map[string]spec.MetricFixture{"m": {Responses: []spec.Response{{Vector: vecPtr("0.99")}}}},
+		})
+		var cfgErr *ConfigError
+		if !errors.As(err, &cfgErr) || !strings.Contains(err.Error(), `unknown arg "typo"`) {
+			t.Fatalf("expected ConfigError for unknown arg, got %T (%v)", err, err)
+		}
+	})
+
+	t.Run("unused_fixture_responses_emit_warning_without_failing", func(t *testing.T) {
+		tmpl := mustParseTemplate(t, `
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: unused-warn
+spec:
+  metrics:
+    - name: m
+      interval: 1s
+      count: 3
+      failureLimit: 0
+      successCondition: len(result) > 0 && result[0] >= 0.95
+      provider:
+        prometheus:
+          query: up
+`)
+		suite, err := RunSpec(&spec.Spec{
+			Tests: []spec.Test{{
+				Name: "early failure leaves unused fixtures",
+				Metrics: map[string]spec.MetricFixture{
+					"m": {Responses: []spec.Response{
+						{Vector: vecPtr("0.80")},
+						{Vector: vecPtr("0.99")},
+						{Vector: vecPtr("0.99")},
+					}},
+				},
+				Expect: spec.Expectation{Phase: strPtr("Failed")},
+			}},
+		}, tmpl)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !suite.Passed {
+			t.Fatalf("unused fixtures must not fail passing test: %+v", suite.Tests[0])
+		}
+		if len(suite.Tests[0].Warnings) != 1 || !strings.Contains(suite.Tests[0].Warnings[0], "2 of 3 fixture response(s) unused") {
+			t.Fatalf("unexpected warnings: %v", suite.Tests[0].Warnings)
+		}
+	})
 }

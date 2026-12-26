@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/prometheus/client_golang/api"
@@ -75,6 +76,20 @@ func (t *Transport) FatalErr() error {
 	return t.fatalErr
 }
 
+// Calls returns how many fixture responses have been served so far.
+func (t *Transport) Calls() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.index
+}
+
+// TotalResponses returns the total number of queued responses configured for this metric.
+func (t *Transport) TotalResponses() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.responses)
+}
+
 // RoundTrip handles GET and POST /api/v1/query requests against the queued fixture responses.
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	t.mu.Lock()
@@ -92,8 +107,8 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 
-	if t.expectedQuery != nil && query != *t.expectedQuery {
-		err := fmt.Errorf("%w for metric %q (call %d): got %q, want %q", ErrQueryMismatch, t.metric, t.index+1, query, *t.expectedQuery)
+	if t.expectedQuery != nil && strings.TrimSpace(query) != strings.TrimSpace(*t.expectedQuery) {
+		err := fmt.Errorf("%w for metric %q (call %d): got %q, want %q", ErrQueryMismatch, t.metric, t.index+1, strings.TrimSpace(query), strings.TrimSpace(*t.expectedQuery))
 		t.recordFatal(err)
 		return nil, err
 	}
@@ -130,28 +145,17 @@ func (t *Transport) recordFatal(err error) {
 
 // ExtractQuery reads the PromQL query parameter from GET query strings or POST form bodies.
 func ExtractQuery(req *http.Request) (string, error) {
-	switch req.Method {
-	case http.MethodGet:
-		return req.URL.Query().Get("query"), nil
-	case http.MethodPost:
-		if req.Body != nil {
-			body, err := io.ReadAll(req.Body)
-			if err != nil {
-				return "", fmt.Errorf("read query request body: %w", err)
-			}
-			_ = req.Body.Close()
-			req.Body = io.NopCloser(bytes.NewReader(body))
-		}
-		if err := req.ParseForm(); err != nil {
-			return "", fmt.Errorf("parse query form body: %w", err)
-		}
-		if q := req.PostForm.Get("query"); q != "" {
-			return q, nil
-		}
-		return req.URL.Query().Get("query"), nil
-	default:
+	if req.Method != http.MethodGet && req.Method != http.MethodPost {
 		return "", fmt.Errorf("unsupported HTTP method %s for %s", req.Method, req.URL.Path)
 	}
+	if err := req.ParseForm(); err != nil {
+		return "", fmt.Errorf("parse query form: %w", err)
+	}
+	q := req.FormValue("query")
+	if strings.TrimSpace(q) == "" {
+		return "", fmt.Errorf("missing or empty query parameter")
+	}
+	return q, nil
 }
 
 type apiEnvelope struct {

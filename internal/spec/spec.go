@@ -160,9 +160,16 @@ func validate(s *Spec) error {
 			}
 		}
 
+		if tc.Expect.Phase == nil && len(tc.Expect.Metrics) == 0 {
+			return fmt.Errorf("tests[%d] (%s): expect must specify at least one assertion (expect.phase or expect.metrics)", i, tc.Name)
+		}
+
 		for mName, me := range tc.Expect.Metrics {
 			if strings.TrimSpace(mName) == "" {
 				return fmt.Errorf("tests[%d] (%s): expect.metrics key cannot be empty", i, tc.Name)
+			}
+			if !hasMetricAssertion(me) {
+				return fmt.Errorf("tests[%d] (%s): expect.metrics.%s must specify at least one assertion field", i, tc.Name, mName)
 			}
 			if me.Phase != nil {
 				if err := validatePhase(*me.Phase); err != nil {
@@ -240,6 +247,17 @@ func checkNonNegative(v *int32, field string) error {
 		return fmt.Errorf("%s must be >= 0 (got %d)", field, *v)
 	}
 	return nil
+}
+
+func hasMetricAssertion(me MetricExpectation) bool {
+	return me.Phase != nil ||
+		me.Count != nil ||
+		me.Successful != nil ||
+		me.Failed != nil ||
+		me.Inconclusive != nil ||
+		me.Error != nil ||
+		me.ConsecutiveError != nil ||
+		me.Measurements != nil
 }
 
 // UnmarshalYAML strictly decodes a response object and rejects null values,

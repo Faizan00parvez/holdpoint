@@ -18,6 +18,9 @@ on:
       - "go.sum"
       - ".github/workflows/conformance.yml"
 
+permissions:
+  contents: read
+
 env:
   KIND_VERSION: v0.27.0
   ARGO_ROLLOUTS_VERSION: v1.11.0
@@ -37,9 +40,13 @@ jobs:
 
       - name: Install kind
         run: |
-          curl -fsSL -o /tmp/kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
-          chmod +x /tmp/kind
-          sudo mv /tmp/kind /usr/local/bin/kind
+          curl -fsSL -o /tmp/kind-linux-amd64 "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
+          curl -fsSL -o /tmp/kind-linux-amd64.sha256sum "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64.sha256sum"
+          expected="$(awk '{print $1}' /tmp/kind-linux-amd64.sha256sum)"
+          echo "${expected}  /tmp/kind-linux-amd64" | sha256sum -c -
+          chmod +x /tmp/kind-linux-amd64
+          sudo mv /tmp/kind-linux-amd64 /usr/local/bin/kind
+          rm -f /tmp/kind-linux-amd64.sha256sum
 
       - name: Create kind cluster
         run: kind create cluster --name "${CLUSTER_NAME}" --wait 120s
@@ -107,12 +114,19 @@ jobs:
           kubectl port-forward -n "${CONFORMANCE_NAMESPACE}" svc/holdpoint-fixture 18080:8080 >/tmp/pf.log 2>&1 &
           pf_pid=$!
           trap "kill ${pf_pid} 2>/dev/null || true" EXIT
+          ready=0
           for i in $(seq 1 30); do
-            if curl -fsS "${FIXTURE_ADMIN_URL}/healthz" >/dev/null; then
+            if curl -fsS --max-time 2 "${FIXTURE_ADMIN_URL}/healthz" >/dev/null; then
+              ready=1
               break
             fi
             sleep 1
           done
+          if [ "${ready}" -ne 1 ]; then
+            echo "Port-forward did not become ready within 30s:"
+            cat /tmp/pf.log || true
+            exit 1
+          fi
           go test -v -tags=conformance -count=1 -timeout 15m ./conformance/...
 
       - name: Delete kind cluster

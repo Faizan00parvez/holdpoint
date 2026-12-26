@@ -5,6 +5,7 @@ tests:
       service: checkout
     metrics:
       success-rate:
+        query: 'sum(rate(http_requests_total{service="checkout",status!~"5.."}[5m])) / sum(rate(http_requests_total{service="checkout"}[5m]))'
         responses:
           - vector: [0.91]
           - vector: [0.98]

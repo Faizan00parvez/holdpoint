@@ -149,8 +149,8 @@ func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := caseMap[metric]
-	if q.expectedQuery != nil && query != *q.expectedQuery {
-		msg := fmt.Sprintf("query mismatch for %s/%s (call %d): got %q, want %q", caseID, metric, q.index+1, query, *q.expectedQuery)
+	if q.expectedQuery != nil && strings.TrimSpace(query) != strings.TrimSpace(*q.expectedQuery) {
+		msg := fmt.Sprintf("query mismatch for %s/%s (call %d): got %q, want %q", caseID, metric, q.index+1, strings.TrimSpace(query), strings.TrimSpace(*q.expectedQuery))
 		q.errors = append(q.errors, msg)
 		writeFixtureError(w, "query_mismatch", msg)
 		return

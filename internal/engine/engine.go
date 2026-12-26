@@ -29,10 +29,11 @@ const (
 // SuiteResult holds the outcome of running all tests in one spec file.
 type SuiteResult struct {
 	SpecPath     string       `json:"specPath"`
-	TemplatePath string       `json:"templatePath"`
-	TemplateName string       `json:"templateName"`
+	TemplatePath string       `json:"templatePath,omitempty"`
+	TemplateName string       `json:"templateName,omitempty"`
 	Passed       bool         `json:"passed"`
-	Tests        []TestResult `json:"tests"`
+	Error        string       `json:"error,omitempty"`
+	Tests        []TestResult `json:"tests,omitempty"`
 }
 
 // TestResult holds the actual run outcome and assertion failures for one test case.
@@ -44,6 +45,7 @@ type TestResult struct {
 	Error    string         `json:"error,omitempty"`
 	Metrics  []MetricReport `json:"metrics"`
 	Failures []string       `json:"failures,omitempty"`
+	Warnings []string       `json:"warnings,omitempty"`
 }
 
 // MetricReport holds deterministic per-metric counters and measurement phases.
@@ -51,6 +53,7 @@ type MetricReport struct {
 	Name             string   `json:"name"`
 	Phase            string   `json:"phase"`
 	Message          string   `json:"message,omitempty"`
+	Attempts         int      `json:"attempts"`
 	Count            int32    `json:"count"`
 	Successful       int32    `json:"successful"`
 	Failed           int32    `json:"failed"`
@@ -59,6 +62,13 @@ type MetricReport struct {
 	ConsecutiveError int32    `json:"consecutiveError"`
 	Measurements     []string `json:"measurements"`
 	Values           []string `json:"values"`
+}
+
+// EvaluationResult holds the final AnalysisRun plus harness metadata not stored on the CRD.
+type EvaluationResult struct {
+	Run      *v1alpha1.AnalysisRun
+	Attempts map[string]int
+	Warnings []string
 }
 
 // RunSpecFile loads a spec file and its referenced AnalysisTemplate, then executes all tests.
@@ -104,7 +114,7 @@ func RunSpec(s *spec.Spec, tmpl *v1alpha1.AnalysisTemplate) (*SuiteResult, error
 			}
 		}
 
-		res, err := runSingleTest(tmpl, tc)
+		eval, err := runSingleTest(tmpl, tc)
 		if err != nil {
 			var cfgErr *ConfigError
 			if errors.As(err, &cfgErr) {
@@ -116,24 +126,28 @@ func RunSpec(s *spec.Spec, tmpl *v1alpha1.AnalysisTemplate) (*SuiteResult, error
 				Passed: false,
 				Error:  err.Error(),
 			}
-			if res != nil {
-				tr.Phase = string(res.Status.Phase)
-				tr.Message = res.Status.Message
-				tr.Metrics = buildMetricReports(res)
+			if eval != nil {
+				tr.Warnings = eval.Warnings
+				if eval.Run != nil {
+					tr.Phase = string(eval.Run.Status.Phase)
+					tr.Message = eval.Run.Status.Message
+					tr.Metrics = buildMetricReports(eval.Run, eval.Attempts)
+				}
 			}
 			suite.Tests = append(suite.Tests, tr)
 			suite.Passed = false
 			continue
 		}
 
-		failures := checkExpectations(res, tc.Expect)
+		failures := checkExpectations(eval.Run, tc.Expect)
 		tr := TestResult{
 			Name:     tc.Name,
 			Passed:   len(failures) == 0,
-			Phase:    string(res.Status.Phase),
-			Message:  res.Status.Message,
-			Metrics:  buildMetricReports(res),
+			Phase:    string(eval.Run.Status.Phase),
+			Message:  eval.Run.Status.Message,
+			Metrics:  buildMetricReports(eval.Run, eval.Attempts),
 			Failures: failures,
+			Warnings: eval.Warnings,
 		}
 		if !tr.Passed {
 			suite.Passed = false
@@ -146,26 +160,52 @@ func RunSpec(s *spec.Spec, tmpl *v1alpha1.AnalysisTemplate) (*SuiteResult, error
 // EvaluateTemplate executes a single template scenario and returns the final AnalysisRun.
 // Conformance tests call this directly so offline state can be compared field-by-field with live Argo Rollouts.
 func EvaluateTemplate(tmpl *v1alpha1.AnalysisTemplate, tc spec.Test) (*v1alpha1.AnalysisRun, error) {
+	eval, err := EvaluateTemplateWithResult(tmpl, tc)
+	if err != nil {
+		return nil, err
+	}
+	return eval.Run, nil
+}
+
+// EvaluateTemplateWithResult executes a single template scenario and returns both
+// the final AnalysisRun and harness metadata (attempt counts and unused-fixture warnings).
+func EvaluateTemplateWithResult(tmpl *v1alpha1.AnalysisTemplate, tc spec.Test) (*EvaluationResult, error) {
 	if err := ValidateTemplate(tmpl); err != nil {
 		return nil, err
 	}
 	return runSingleTest(tmpl, tc)
 }
 
-func runSingleTest(tmpl *v1alpha1.AnalysisTemplate, tc spec.Test) (*v1alpha1.AnalysisRun, error) {
-	args := make([]v1alpha1.Argument, 0, len(tc.Args))
-	argNames := make([]string, 0, len(tc.Args))
-	for name := range tc.Args {
+// BuildArguments converts test arg overrides into a deterministically ordered Argo Rollouts Argument slice.
+func BuildArguments(tcArgs map[string]string) []v1alpha1.Argument {
+	args := make([]v1alpha1.Argument, 0, len(tcArgs))
+	argNames := make([]string, 0, len(tcArgs))
+	for name := range tcArgs {
 		argNames = append(argNames, name)
 	}
 	sort.Strings(argNames)
 	for _, name := range argNames {
-		val := tc.Args[name]
+		val := tcArgs[name]
 		args = append(args, v1alpha1.Argument{
 			Name:  name,
 			Value: &val,
 		})
 	}
+	return args
+}
+
+func runSingleTest(tmpl *v1alpha1.AnalysisTemplate, tc spec.Test) (*EvaluationResult, error) {
+	declaredArgs := make(map[string]struct{}, len(tmpl.Spec.Args))
+	for _, a := range tmpl.Spec.Args {
+		declaredArgs[a.Name] = struct{}{}
+	}
+	for _, name := range sortedMapKeys(tc.Args) {
+		if _, ok := declaredArgs[name]; !ok {
+			return nil, configErrorf("test %q: args references unknown arg %q (not declared in template %q)", tc.Name, name, tmpl.Name)
+		}
+	}
+
+	args := BuildArguments(tc.Args)
 
 	run, err := analysisutil.NewAnalysisRunFromTemplates(
 		[]*v1alpha1.AnalysisTemplate{tmpl.DeepCopy()},
@@ -190,11 +230,23 @@ func runSingleTest(tmpl *v1alpha1.AnalysisTemplate, tc spec.Test) (*v1alpha1.Ana
 		if err != nil {
 			return nil, &ConfigError{Msg: fmt.Sprintf("test %q: resolve metric %q args", tc.Name, metric.Name), Err: err}
 		}
+		if resolved.Provider.Prometheus != nil {
+			if addr := strings.TrimSpace(resolved.Provider.Prometheus.Address); addr != "" {
+				if err := validatePrometheusAddress(addr); err != nil {
+					return nil, configErrorf("test %q: metric %q has invalid provider.prometheus.address %q: %v", tc.Name, resolved.Name, addr, err)
+				}
+			}
+		}
 		resolvedMetrics = append(resolvedMetrics, *resolved)
 	}
 
 	if err := analysisutil.ValidateMetrics(resolvedMetrics); err != nil {
 		return nil, &ConfigError{Msg: fmt.Sprintf("test %q: invalid metrics", tc.Name), Err: err}
+	}
+
+	retentionMap, err := analysisutil.GetMeasurementRetentionMetrics(run.Spec.MeasurementRetention, resolvedMetrics)
+	if err != nil {
+		return nil, &ConfigError{Msg: fmt.Sprintf("test %q: invalid measurementRetention", tc.Name), Err: err}
 	}
 
 	// Build isolated in-memory transports per metric.
@@ -203,26 +255,51 @@ func runSingleTest(tmpl *v1alpha1.AnalysisTemplate, tc spec.Test) (*v1alpha1.Ana
 	discardLogger := logrus.New()
 	discardLogger.SetOutput(io.Discard)
 
+	eval := &EvaluationResult{
+		Run:      run,
+		Attempts: make(map[string]int, len(resolvedMetrics)),
+	}
+
 	for _, metric := range resolvedMetrics {
 		fixture := tc.Metrics[metric.Name]
 		tr := prommock.NewTransport(metric.Name, fixture)
 		promAPI, err := prommock.NewAPI(tr)
 		if err != nil {
-			return run, err
+			return eval, err
 		}
 		logEntry := logrus.NewEntry(discardLogger).WithField("metric", metric.Name)
 		provider, err := prometheus.NewPrometheusProvider(promAPI, *logEntry, metric)
 		if err != nil {
-			return run, &ConfigError{Msg: fmt.Sprintf("test %q: metric %q provider", tc.Name, metric.Name), Err: err}
+			return eval, &ConfigError{Msg: fmt.Sprintf("test %q: metric %q provider", tc.Name, metric.Name), Err: err}
 		}
 		transports[metric.Name] = tr
 		apis[metric.Name] = provider
+		eval.Attempts[metric.Name] = 0
+	}
+
+	snapshotHarness := func() {
+		names := make([]string, 0, len(resolvedMetrics))
+		for _, m := range resolvedMetrics {
+			names = append(names, m.Name)
+		}
+		sort.Strings(names)
+		eval.Warnings = nil
+		for _, name := range names {
+			tr := transports[name]
+			used := tr.Calls()
+			total := tr.TotalResponses()
+			eval.Attempts[name] = used
+			if used < total {
+				eval.Warnings = append(eval.Warnings, fmt.Sprintf("metric %s: %d of %d fixture response(s) unused (used %d)", name, total-used, total, used))
+			}
+		}
 	}
 
 	now := time.Unix(defaultStartEpoch, 0).UTC()
 	for round := 0; round < maxReconcileRounds; round++ {
 		if run.Status.Phase.Completed() {
-			return run, nil
+			snapshotHarness()
+			return eval, nil
 		}
 
 		tasks := generateMetricTasks(run, resolvedMetrics, now)
@@ -234,7 +311,8 @@ func runSingleTest(tmpl *v1alpha1.AnalysisTemplate, tc spec.Test) (*v1alpha1.Ana
 
 			measurement := provider.Run(run, metric)
 			if fatalErr := tr.FatalErr(); fatalErr != nil {
-				return run, fatalErr
+				snapshotHarness()
+				return eval, fatalErr
 			}
 
 			// Replace wall-clock timestamps written by prometheus.Provider.Run with virtual time.
@@ -262,8 +340,14 @@ func runSingleTest(tmpl *v1alpha1.AnalysisTemplate, tc spec.Test) (*v1alpha1.Ana
 			if newStatus.Completed() {
 				completed := metaNow
 				run.Status.CompletedAt = &completed
-				return run, nil
 			}
+		}
+
+		garbageCollectMeasurements(run, retentionMap, DefaultMeasurementHistoryLimit)
+
+		if run.Status.Phase.Completed() {
+			snapshotHarness()
+			return eval, nil
 		}
 
 		if analysisutil.IsTerminating(run) {
@@ -274,12 +358,14 @@ func runSingleTest(tmpl *v1alpha1.AnalysisTemplate, tc spec.Test) (*v1alpha1.Ana
 
 		next := calculateNextReconcileTime(run, resolvedMetrics, now)
 		if next == nil {
-			return run, fmt.Errorf("analysis run did not terminate and has no next reconcile time (phase: %s)", run.Status.Phase)
+			snapshotHarness()
+			return eval, fmt.Errorf("analysis run did not terminate and has no next reconcile time (phase: %s)", run.Status.Phase)
 		}
 		now = *next
 	}
 
-	return run, fmt.Errorf("analysis run exceeded maximum reconcile rounds (%d) without terminating", maxReconcileRounds)
+	snapshotHarness()
+	return eval, fmt.Errorf("analysis run exceeded maximum reconcile rounds (%d) without terminating", maxReconcileRounds)
 }
 
 func checkExpectations(run *v1alpha1.AnalysisRun, exp spec.Expectation) []string {
@@ -331,7 +417,7 @@ func checkCounter(failures *[]string, metric, field string, got int32, want *int
 	}
 }
 
-func buildMetricReports(run *v1alpha1.AnalysisRun) []MetricReport {
+func buildMetricReports(run *v1alpha1.AnalysisRun, attempts map[string]int) []MetricReport {
 	reports := make([]MetricReport, 0, len(run.Status.MetricResults))
 	for _, mr := range run.Status.MetricResults {
 		phases := make([]string, 0, len(mr.Measurements))
@@ -344,6 +430,7 @@ func buildMetricReports(run *v1alpha1.AnalysisRun) []MetricReport {
 			Name:             mr.Name,
 			Phase:            string(mr.Phase),
 			Message:          mr.Message,
+			Attempts:         attempts[mr.Name],
 			Count:            mr.Count,
 			Successful:       mr.Successful,
 			Failed:           mr.Failed,
@@ -358,6 +445,15 @@ func buildMetricReports(run *v1alpha1.AnalysisRun) []MetricReport {
 		return reports[i].Name < reports[j].Name
 	})
 	return reports
+}
+
+func sortedMapKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func equalStringSlices(a, b []string) bool {

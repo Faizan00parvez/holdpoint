@@ -1,0 +1,5 @@
+/holdpoint
+/holdpoint.exe
+*.test
+*.out
+.DS_Store

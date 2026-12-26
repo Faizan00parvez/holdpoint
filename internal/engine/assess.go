@@ -1,3 +1,14 @@
+// Copyright 2017-2018 The Argo Authors (ported portions from argoproj/argo-rollouts v1.11.0)
+// Copyright 2026 Faizan Parvez (offline virtual-time adaptations)
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
+//
+// This file adapts unexported reconciliation helpers from
+// github.com/argoproj/argo-rollouts v1.11.0 (analysis/analysis.go)
+// for deterministic offline virtual-time evaluation.
+
 package engine
 
 import (
@@ -12,9 +23,14 @@ import (
 	"github.com/argoproj/argo-rollouts/utils/defaults"
 )
 
-// DefaultErrorRetryInterval mirrors argoproj/argo-rollouts v1.11.0
-// analysis/analysis.go:30.
-const DefaultErrorRetryInterval = 10 * time.Second
+const (
+	// DefaultMeasurementHistoryLimit mirrors argoproj/argo-rollouts v1.11.0
+	// analysis/analysis.go:27.
+	DefaultMeasurementHistoryLimit = 10
+	// DefaultErrorRetryInterval mirrors argoproj/argo-rollouts v1.11.0
+	// analysis/analysis.go:30.
+	DefaultErrorRetryInterval = 10 * time.Second
+)
 
 // generateMetricTasks mirrors argoproj/argo-rollouts v1.11.0
 // analysis/analysis.go:201-273 for synchronous Prometheus metrics (no in-flight Resume/Terminate).
@@ -54,9 +70,7 @@ func generateMetricTasks(run *v1alpha1.AnalysisRun, metrics []v1alpha1.Metric, n
 			continue
 		}
 		interval := DefaultErrorRetryInterval
-		if lastMeasurement.Phase == v1alpha1.AnalysisPhaseError {
-			interval = DefaultErrorRetryInterval
-		} else if metric.Interval != "" {
+		if lastMeasurement.Phase != v1alpha1.AnalysisPhaseError && metric.Interval != "" {
 			parsedInterval, err := metric.Interval.Duration()
 			if err != nil {
 				continue
@@ -307,4 +321,21 @@ func calculateNextReconcileTime(run *v1alpha1.AnalysisRun, metrics []v1alpha1.Me
 		}
 	}
 	return reconcileTime
+}
+
+// garbageCollectMeasurements trims MetricResult.Measurements to the configured retention limit
+// (or DefaultMeasurementHistoryLimit when unset or non-positive), mirroring
+// argoproj/argo-rollouts v1.11.0 analysis/analysis.go:806-845. Cumulative counters stay intact.
+func garbageCollectMeasurements(run *v1alpha1.AnalysisRun, retentionMap map[string]*v1alpha1.MeasurementRetention, defaultLimit int) {
+	for i, result := range run.Status.MetricResults {
+		length := len(result.Measurements)
+		limit := defaultLimit
+		if rule := retentionMap[result.Name]; rule != nil && rule.Limit > 0 {
+			limit = int(rule.Limit)
+		}
+		if limit >= 0 && length > limit {
+			result.Measurements = result.Measurements[length-limit : length]
+		}
+		run.Status.MetricResults[i] = result
+	}
 }

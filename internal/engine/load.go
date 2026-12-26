@@ -1,14 +1,19 @@
 package engine
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"net/url"
 	"os"
 	"strings"
 
+	"gopkg.in/yaml.v3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	sigyaml "sigs.k8s.io/yaml"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
+	analysisutil "github.com/argoproj/argo-rollouts/utils/analysis"
 )
 
 // ConfigError represents a file, schema, or unsupported-feature error (CLI exit code 2).
@@ -47,6 +52,10 @@ func LoadTemplateFile(path string) (*v1alpha1.AnalysisTemplate, error) {
 
 // ParseTemplate parses YAML bytes into an AnalysisTemplate and rejects unsupported v0.1 features.
 func ParseTemplate(data []byte) (*v1alpha1.AnalysisTemplate, error) {
+	if err := checkSingleYAMLDocument(data); err != nil {
+		return nil, err
+	}
+
 	var meta metav1.TypeMeta
 	if err := sigyaml.Unmarshal(data, &meta); err != nil {
 		return nil, configErrorf("parse template metadata: %v", err)
@@ -168,7 +177,55 @@ func ValidateTemplate(tmpl *v1alpha1.AnalysisTemplate) error {
 			return configErrorf("unsupported feature: metric %q uses prometheus rangeQuery, which is not supported in v0.1", m.Name)
 		}
 	}
+	if err := validateMeasurementRetentionRules(tmpl.Spec.MeasurementRetention, tmpl.Spec.Metrics); err != nil {
+		return configErrorf("invalid measurementRetention: %v", err)
+	}
 	return nil
+}
+
+func checkSingleYAMLDocument(data []byte) error {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return configErrorf("empty template file")
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	var first any
+	if err := dec.Decode(&first); err != nil {
+		return configErrorf("parse template yaml: %v", err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return configErrorf("multiple YAML documents are not supported")
+		}
+		return configErrorf("parse trailing yaml: %v", err)
+	}
+	return nil
+}
+
+func validatePrometheusAddress(addr string) error {
+	u, err := url.Parse(addr)
+	if err != nil {
+		return err
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("scheme must be http or https")
+	}
+	if u.Hostname() == "" {
+		return fmt.Errorf("host is required")
+	}
+	return nil
+}
+
+func validateMeasurementRetentionRules(rules []v1alpha1.MeasurementRetention, metrics []v1alpha1.Metric) error {
+	seen := make(map[string]bool, len(rules))
+	for _, r := range rules {
+		if seen[r.MetricName] {
+			return fmt.Errorf("two Measurement Retention metric rules have the same name '%s'", r.MetricName)
+		}
+		seen[r.MetricName] = true
+	}
+	_, err := analysisutil.GetMeasurementRetentionMetrics(rules, metrics)
+	return err
 }
 
 func nonPrometheusProviders(p v1alpha1.MetricProvider) []string {

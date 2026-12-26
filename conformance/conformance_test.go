@@ -72,6 +72,10 @@ func newDynamicClient(t *testing.T) dynamic.Interface {
 	return client
 }
 
+var adminHTTPClient = &http.Client{
+	Timeout: 10 * time.Second,
+}
+
 func registerMetricFixture(t *testing.T, adminURL, caseID, metric string, fixture spec.MetricFixture) {
 	t.Helper()
 	body, err := json.Marshal(struct {
@@ -85,7 +89,7 @@ func registerMetricFixture(t *testing.T, adminURL, caseID, metric string, fixtur
 		t.Fatalf("marshal fixture: %v", err)
 	}
 	url := fmt.Sprintf("%s/register/%s/%s", adminURL, caseID, metric)
-	resp, err := http.Post(url, "application/json", bytes.NewReader(body))
+	resp, err := adminHTTPClient.Post(url, "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("POST %s: %v", url, err)
 	}
@@ -98,7 +102,7 @@ func registerMetricFixture(t *testing.T, adminURL, caseID, metric string, fixtur
 func getFixtureStatus(t *testing.T, adminURL, caseID string) fixtureStatus {
 	t.Helper()
 	url := fmt.Sprintf("%s/status/%s", adminURL, caseID)
-	resp, err := http.Get(url)
+	resp, err := adminHTTPClient.Get(url)
 	if err != nil {
 		t.Fatalf("GET %s: %v", url, err)
 	}
@@ -354,6 +358,132 @@ spec:
 				},
 			},
 		},
+		{
+			id: "args-override-and-default",
+			tmpl: `
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: args-override-and-default
+spec:
+  args:
+    - name: env
+      value: staging
+    - name: service
+  metrics:
+    - name: m
+      successCondition: len(result) > 0 && result[0] >= 0.95
+      provider:
+        prometheus:
+          query: 'rate(http_requests_total{service="{{args.service}}",env="{{args.env}}"}[5m])'
+`,
+			test: spec.Test{
+				Name: "args-override-and-default",
+				Args: map[string]string{"service": "checkout"},
+				Metrics: map[string]spec.MetricFixture{
+					"m": {
+						Query:     strPtr(`rate(http_requests_total{service="checkout",env="staging"}[5m])`),
+						Responses: []spec.Response{{Vector: vecPtr("0.99")}},
+					},
+				},
+			},
+		},
+		{
+			id: "inconclusive-limit-boundary",
+			tmpl: `
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: inconclusive-limit-boundary
+spec:
+  metrics:
+    - name: m
+      interval: 1s
+      count: 4
+      inconclusiveLimit: 1
+      successCondition: len(result) > 0 && result[0] >= 0.99
+      failureCondition: len(result) > 0 && result[0] < 0.95
+      provider:
+        prometheus:
+          query: up
+`,
+			test: spec.Test{
+				Name: "inconclusive-limit-boundary",
+				Metrics: map[string]spec.MetricFixture{
+					"m": {Responses: []spec.Response{
+						{Vector: vecPtr("0.97")},
+						{Vector: vecPtr("0.995")},
+						{Vector: vecPtr("0.96")},
+					}},
+				},
+			},
+		},
+		{
+			id: "initial-delay-and-count-zero",
+			tmpl: `
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: initial-delay-and-count-zero
+spec:
+  metrics:
+    - name: m
+      initialDelay: 2s
+      interval: 1s
+      count: 0
+      failureLimit: 0
+      successCondition: len(result) > 0 && result[0] >= 0.95
+      provider:
+        prometheus:
+          query: up
+`,
+			test: spec.Test{
+				Name: "initial-delay-and-count-zero",
+				Metrics: map[string]spec.MetricFixture{
+					"m": {Responses: []spec.Response{
+						{Vector: vecPtr("0.99")},
+						{Vector: vecPtr("0.80")},
+					}},
+				},
+			},
+		},
+		{
+			id: "retention-over-10",
+			tmpl: `
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: retention-over-10
+spec:
+  metrics:
+    - name: m
+      interval: 1s
+      count: 12
+      successCondition: len(result) > 0 && result[0] >= 0.95
+      provider:
+        prometheus:
+          query: up
+`,
+			test: spec.Test{
+				Name: "retention-over-10",
+				Metrics: map[string]spec.MetricFixture{
+					"m": {Responses: []spec.Response{
+						{Vector: vecPtr("0.95")},
+						{Vector: vecPtr("0.96")},
+						{Vector: vecPtr("0.97")},
+						{Vector: vecPtr("0.98")},
+						{Vector: vecPtr("0.99")},
+						{Vector: vecPtr("1.00")},
+						{Vector: vecPtr("1.01")},
+						{Vector: vecPtr("1.02")},
+						{Vector: vecPtr("1.03")},
+						{Vector: vecPtr("1.04")},
+						{Vector: vecPtr("1.05")},
+						{Vector: vecPtr("1.06")},
+					}},
+				},
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -363,10 +493,11 @@ spec:
 				t.Fatalf("ParseTemplate: %v", err)
 			}
 
-			offlineRun, err := engine.EvaluateTemplate(tmpl, tc.test)
+			eval, err := engine.EvaluateTemplateWithResult(tmpl, tc.test)
 			if err != nil {
-				t.Fatalf("offline EvaluateTemplate: %v", err)
+				t.Fatalf("offline EvaluateTemplateWithResult: %v", err)
 			}
+			offlineRun := eval.Run
 
 			liveTmpl := tmpl.DeepCopy()
 			for i := range liveTmpl.Spec.Metrics {
@@ -379,7 +510,7 @@ spec:
 			ar, err := analysisutil.NewAnalysisRunFromTemplates(
 				[]*v1alpha1.AnalysisTemplate{liveTmpl},
 				nil,
-				nil,
+				engine.BuildArguments(tc.test.Args),
 				nil,
 				nil,
 				nil,
@@ -418,6 +549,13 @@ spec:
 			}
 
 			assertRunsMatch(t, offlineRun, liveRun)
+			for _, m := range liveTmpl.Spec.Metrics {
+				wantCalls := eval.Attempts[m.Name]
+				gotCalls := st.Calls[m.Name]
+				if gotCalls != wantCalls {
+					t.Errorf("metric %s calls mismatch: offline=%d live=%d", m.Name, wantCalls, gotCalls)
+				}
+			}
 		})
 	}
 }
@@ -485,6 +623,11 @@ func assertRunsMatch(t *testing.T, offline, live *v1alpha1.AnalysisRun) {
 		if !reflect.DeepEqual(offPhases, livePhases) {
 			t.Errorf("metric %s measurements: offline=%v live=%v", name, offPhases, livePhases)
 		}
+		offValues := measurementValues(om.Measurements)
+		liveValues := measurementValues(lm.Measurements)
+		if !reflect.DeepEqual(offValues, liveValues) {
+			t.Errorf("metric %s measurement values: offline=%v live=%v", name, offValues, liveValues)
+		}
 	}
 }
 
@@ -492,6 +635,14 @@ func measurementPhases(ms []v1alpha1.Measurement) []v1alpha1.AnalysisPhase {
 	out := make([]v1alpha1.AnalysisPhase, 0, len(ms))
 	for _, m := range ms {
 		out = append(out, m.Phase)
+	}
+	return out
+}
+
+func measurementValues(ms []v1alpha1.Measurement) []string {
+	out := make([]string, 0, len(ms))
+	for _, m := range ms {
+		out = append(out, m.Value)
 	}
 	return out
 }

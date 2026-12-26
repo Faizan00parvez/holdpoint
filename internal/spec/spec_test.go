@@ -84,6 +84,8 @@ tests:
         responses:
           - vector: [.nan, .inf, -.inf]
           - scalar: -.inf
+    expect:
+      phase: Successful
 `
 	s, err := Parse([]byte(input))
 	if err != nil {
@@ -167,7 +169,7 @@ func TestParseRejections(t *testing.T) {
 		},
 		{
 			name: "duplicate test names",
-			yaml: "template: ./a.yaml\ntests:\n  - name: dup\n  - name: dup\n",
+			yaml: "template: ./a.yaml\ntests:\n  - name: dup\n    expect:\n      phase: Successful\n  - name: dup\n    expect:\n      phase: Successful\n",
 			want: "duplicate test name",
 		},
 		{
@@ -207,8 +209,23 @@ func TestParseRejections(t *testing.T) {
 		},
 		{
 			name: "trailing yaml document",
-			yaml: "template: ./a.yaml\ntests:\n  - name: t1\n---\ntemplate: ./b.yaml\n",
+			yaml: "template: ./a.yaml\ntests:\n  - name: t1\n    expect:\n      phase: Successful\n---\ntemplate: ./b.yaml\n",
 			want: "multiple YAML documents",
+		},
+		{
+			name: "missing expect",
+			yaml: "template: ./a.yaml\ntests:\n  - name: t1\n    metrics:\n      m:\n        responses: [{scalar: 1}]\n",
+			want: "expect must specify at least one assertion",
+		},
+		{
+			name: "empty expect mapping",
+			yaml: "template: ./a.yaml\ntests:\n  - name: t1\n    expect: {}\n",
+			want: "expect must specify at least one assertion",
+		},
+		{
+			name: "empty metric expectation",
+			yaml: "template: ./a.yaml\ntests:\n  - name: t1\n    expect:\n      metrics:\n        m: {}\n",
+			want: "expect.metrics.m must specify at least one assertion field",
 		},
 	}
 
