@@ -13,6 +13,13 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Keep Argo Rollouts v1.11.0 and its coupled Prometheus/Kubernetes modules pinned
+    # until we intentionally bump the target Argo Rollouts version with conformance checks.
+    ignore:
+      - dependency-name: "github.com/argoproj/argo-rollouts"
+      - dependency-name: "github.com/prometheus/client_golang"
+      - dependency-name: "github.com/prometheus/common"
+      - dependency-name: "k8s.io/*"
     groups:
       gomod:
         patterns:
